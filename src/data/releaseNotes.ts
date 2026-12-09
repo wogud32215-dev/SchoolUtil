@@ -6,6 +6,14 @@ export type ReleaseNotesEntry = {
 
 export const RELEASE_NOTES_CATALOG: ReleaseNotesEntry[] = [
   {
+    version: "1.1.4",
+    highlights: [
+      "컴시간: 4278 프로토콜·Zoh3 필드 복호화 (학교 검색·교사·시간표)",
+      "컴시간: UMZ433 단일 그리드·변경알림(교체·빠짐) 파싱",
+      "컴시간: 교사 이름 검증 강화, healthcheck 스크립트",
+    ],
+  },
+  {
     version: "1.1.3",
     highlights: [
       "컴시간: 3901(ILd5) 응답 복호화 — 학교 검색·교사·과목",

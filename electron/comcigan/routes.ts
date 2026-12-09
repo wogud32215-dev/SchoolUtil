@@ -81,10 +81,12 @@ function parseDataCodes8701(
     /f856wT\('(\d{4,7})_'/.exec(content)?.[1];
   const teacherCode =
     /성명=\w+\(자료\.([A-Z]{3}\d{3})\[th\]/.exec(content)?.[1] ??
+    /S15X\(자료\.([A-Z]{3}\d{3})\[th\]/.exec(content)?.[1] ??
     /yI8z\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /Hg6GVP\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1];
   const subjectCode =
     /과목명=\w+\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1] ??
+    /yU6G\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1] ??
     /gT3x\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /BIGW1o\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1];
   const originalCode =
@@ -100,12 +102,17 @@ function parseDataCodes8701(
   if (!timetableRoute || !teacherCode || !subjectCode) {
     return null;
   }
+  const singleGridCode =
+    /자료\.([A-Z]{3}\d{3})\[학년\]\[반\]\[요일\]\[교시\]/.exec(content)?.[1] ??
+    "";
+  const resolvedOriginal = originalCode || singleGridCode;
+  const resolvedDay = dayCode || singleGridCode;
   return {
     timetableRoute,
     teacherCode,
     subjectCode,
-    originalCode,
-    dayCode,
+    originalCode: resolvedOriginal,
+    dayCode: resolvedDay,
   };
 }
 

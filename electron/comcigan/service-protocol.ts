@@ -1,3 +1,5 @@
+import { parseZoh3XorKeyFromServicePage } from "./zoh3-key";
+
 export type ServiceProtocol = {
   /** legacy GET: 예 `./36179?73629l` */
   endpoint: string;
@@ -11,6 +13,8 @@ export type ServiceProtocol = {
   schoolDivisor: number | null;
   schoolOffset: number;
   requestToken: string | null;
+  /** `Zoh3` 필드 XOR 키 (`/st` 페이지에서 추출, 없으면 하드코딩 폴백) */
+  fieldXorKey: Buffer | null;
 };
 
 function parseKeyHexFromExpression(expression: string): string {
@@ -99,12 +103,14 @@ function parsePost8701Protocol(content: string): ServiceProtocol | null {
     schoolDivisor: column ? Number(column[1]) : null,
     schoolOffset: column ? Number(column[2]) : 0,
     requestToken: token,
+    fieldXorKey: null,
   };
 }
 
 export function parseServiceProtocol(content: string): ServiceProtocol {
+  const fieldXorKey = parseZoh3XorKeyFromServicePage(content);
   const post8701 = parsePost8701Protocol(content);
-  if (post8701) return post8701;
+  if (post8701) return { ...post8701, fieldXorKey };
 
   if (/\bfunction\s+QAjaxSchool\s*\(/.test(content)) {
     const request =
@@ -139,6 +145,7 @@ export function parseServiceProtocol(content: string): ServiceProtocol {
       schoolDivisor: column ? Number(column[1]) : null,
       schoolOffset: column ? Number(column[2]) : 0,
       requestToken: tokenMatch?.[1] ?? null,
+      fieldXorKey,
     };
   }
 
@@ -152,6 +159,7 @@ export function parseServiceProtocol(content: string): ServiceProtocol {
       schoolDivisor: null,
       schoolOffset: 0,
       requestToken: null,
+      fieldXorKey,
     };
   }
   throw new Error(

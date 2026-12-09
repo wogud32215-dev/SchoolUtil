@@ -1,11 +1,31 @@
 import iconv from "iconv-lite";
 import {
-  isGarbledComciganTeacherName,
+  fieldDecodeContext,
+  type ComciganFieldDecodeContext,
+} from "./field-decode";
+import {
+  looksLikeComciganTeacherName,
   qnmsbChange,
   qnmsbChangeNumber,
   qnmsbChangeTeacherField,
 } from "./nmsb-change";
 import type { ServiceProtocol } from "./service-protocol";
+
+function asDecodeCtx(
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
+): ComciganFieldDecodeContext {
+  if (
+    versionOrCtx &&
+    typeof versionOrCtx === "object" &&
+    ("version" in versionOrCtx || "fieldXorKey" in versionOrCtx)
+  ) {
+    return versionOrCtx;
+  }
+  if (typeof versionOrCtx === "string") {
+    return { version: versionOrCtx, fieldXorKey: null };
+  }
+  return { version: null, fieldXorKey: null };
+}
 
 export type ComciganSchoolRow = {
   regionCode: number;
@@ -50,14 +70,14 @@ function resolveSchoolCodeFromRow(
   row: unknown[],
   divisor: number | null | undefined,
   offset: number,
-  comciganVersion?: string | null,
+  decodeCtx?: ComciganFieldDecodeContext,
 ): number | null {
   let schoolCode: number | null = null;
   const fallback = row[3];
   if (typeof fallback === "number" && Number.isFinite(fallback)) {
     schoolCode = fallback;
   } else {
-    schoolCode = qnmsbChangeNumber(fallback, comciganVersion);
+    schoolCode = qnmsbChangeNumber(fallback, decodeCtx);
   }
 
   if (divisor && divisor > 0 && typeof row[0] === "number") {
@@ -67,7 +87,7 @@ function resolveSchoolCodeFromRow(
       if (typeof cell === "number" && Number.isFinite(cell)) {
         schoolCode = cell;
       } else {
-        const decoded = qnmsbChangeNumber(cell, comciganVersion);
+        const decoded = qnmsbChangeNumber(cell, decodeCtx);
         if (decoded != null) schoolCode = decoded;
       }
     }
@@ -79,9 +99,9 @@ function resolveSchoolCodeFromRow(
 /** 컴시간 `Q성명` — 복호화 후 마스킹 `*` 처리 */
 export function normalizeComciganTeacherName(
   encoded: unknown,
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
 ): string {
-  const name = qnmsbChangeTeacherField(encoded, comciganVersion);
+  const name = qnmsbChangeTeacherField(encoded, versionOrCtx);
   if (
     (name.includes("*") && !name.startsWith("*") && !name.endsWith("*")) ||
     (name.length === 2 && name[1] === "*")
@@ -93,25 +113,25 @@ export function normalizeComciganTeacherName(
 
 function decodeComciganTeachers(
   raw: unknown,
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
 ): string[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map((item) => normalizeComciganTeacherName(item, comciganVersion));
+  return raw.map((item) => normalizeComciganTeacherName(item, versionOrCtx));
 }
 
 function decodeComciganSubjects(
   raw: unknown,
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
 ): string[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map((item) => qnmsbChange(item, comciganVersion));
+  return raw.map((item) => qnmsbChange(item, versionOrCtx));
 }
 
 export function parseSchoolSearch(
   jsonText: string,
   protocol?: Pick<
     ServiceProtocol,
-    "schoolDivisor" | "schoolOffset" | "version"
+    "schoolDivisor" | "schoolOffset" | "version" | "fieldXorKey"
   >,
 ): ComciganSchoolRow[] {
   const data = JSON.parse(jsonText) as {
@@ -120,7 +140,7 @@ export function parseSchoolSearch(
   const rows = data.학교검색 ?? [];
   const divisor = protocol?.schoolDivisor;
   const offset = protocol?.schoolOffset ?? 0;
-  const version = protocol?.version ?? null;
+  const decodeCtx = fieldDecodeContext(protocol);
   const out: ComciganSchoolRow[] = [];
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 4) continue;
@@ -128,13 +148,13 @@ export function parseSchoolSearch(
     if (typeof regionCode !== "number") continue;
     if (regionCode === 0) continue;
 
-    const schoolCode = resolveSchoolCodeFromRow(row, divisor, offset, version);
+    const schoolCode = resolveSchoolCodeFromRow(row, divisor, offset, decodeCtx);
     if (schoolCode == null || schoolCode <= 0) continue;
 
     out.push({
       regionCode,
-      regionName: qnmsbChange(row[1], version),
-      schoolName: qnmsbChange(row[2], version),
+      regionName: qnmsbChange(row[1], decodeCtx),
+      schoolName: qnmsbChange(row[2], decodeCtx),
       schoolCode,
     });
   }
@@ -206,8 +226,18 @@ export function inferTimetableDataCodes(data: RawTimetableJson): {
     }
   }
 
-  if (!teacherCode || !subjectCode || gridCodes.length < 2) {
+  if (!teacherCode || !subjectCode || gridCodes.length < 1) {
     return null;
+  }
+
+  if (gridCodes.length === 1) {
+    const grid = gridCodes[0]!;
+    return {
+      teacherCode,
+      subjectCode,
+      originalCode: grid,
+      dayCode: grid,
+    };
   }
 
   let originalCode = gridCodes[0]!;
@@ -317,6 +347,31 @@ function decodePeriodCell(
   };
 }
 
+function resolvePeriodsPerDay(
+  data: RawTimetableJson,
+): number[][] | undefined {
+  const direct = data["요일별시수"];
+  if (Array.isArray(direct)) {
+    return direct as number[][];
+  }
+  const bag = data.자료;
+  if (bag && typeof bag === "object" && !Array.isArray(bag)) {
+    const nested = (bag as Record<string, unknown>)["요일별시수"];
+    if (Array.isArray(nested)) return nested as number[][];
+  }
+  return undefined;
+}
+
+function dayBaselinePeriod(
+  grid: number[][][][],
+  gi: number,
+  ci: number,
+  di: number,
+): number {
+  const raw = grid[gi]?.[ci]?.[di]?.[0];
+  return parsePeriodCode(raw);
+}
+
 export function parseFullTimetable(
   jsonText: string,
   codes: {
@@ -325,8 +380,9 @@ export function parseFullTimetable(
     originalCode: string;
     dayCode: string;
   },
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
 ): ComciganLessonCell[][][][] {
+  const decodeCtx = asDecodeCtx(versionOrCtx);
   const data = JSON.parse(jsonText) as RawTimetableJson;
   const resolved =
     !codes.originalCode || !codes.dayCode
@@ -334,11 +390,11 @@ export function parseFullTimetable(
       : codes;
   const teachers = decodeComciganTeachers(
     resolveComciganMaterial(data, resolved.teacherCode),
-    comciganVersion,
+    decodeCtx,
   );
   const subjects = decodeComciganSubjects(
     resolveComciganMaterial(data, resolved.subjectCode),
-    comciganVersion,
+    decodeCtx,
   );
   const original = resolveComciganMaterial(data, resolved.originalCode) as
     | number[][][][]
@@ -351,7 +407,11 @@ export function parseFullTimetable(
     throw new Error("컴시간 시간표 응답을 읽지 못했습니다.");
   }
 
+  const singleGrid =
+    resolved.originalCode === resolved.dayCode &&
+    resolved.originalCode.length > 0;
   const changeNotifications = String(data["변경알림"] ?? "") === "1";
+  const periodsPerDay = resolvePeriodsPerDay(data);
   const teachersLen = Math.floor(Math.log10(teachers.length - 1)) + 1;
 
   const result: ComciganLessonCell[][][][] = [];
@@ -362,12 +422,18 @@ export function parseFullTimetable(
       const classRow: ComciganLessonCell[][] = [];
       for (let di = 1; di < (now[gi][ci]?.length ?? 0); di++) {
         const dayRow: ComciganLessonCell[] = [];
+        const baseline = singleGrid
+          ? dayBaselinePeriod(now, gi, ci, di)
+          : 0;
+        const maxPeriod =
+          periodsPerDay?.[gi]?.[di] ??
+          (now[gi]?.[ci]?.[di]?.length ?? 1) - 1;
         for (let pi = 1; pi < (now[gi][ci][di]?.length ?? 0); pi++) {
           const rawNow = now[gi][ci][di][pi];
           const rawOrigin = original[gi]?.[ci]?.[di]?.[pi];
           const pNow = parsePeriodCode(rawNow);
           const pOrigin = parsePeriodCode(rawOrigin);
-          const changed = comciganCellChanged(
+          let changed = comciganCellChanged(
             rawNow,
             rawOrigin,
             pNow,
@@ -377,7 +443,17 @@ export function parseFullTimetable(
             subjects,
             teachersLen,
           );
-          const removed = pOrigin > 0 && pNow === 0;
+          let removed = pOrigin > 0 && pNow === 0;
+          if (
+            singleGrid &&
+            changeNotifications &&
+            pNow === 0 &&
+            pi > baseline &&
+            pi <= maxPeriod
+          ) {
+            removed = true;
+            changed = true;
+          }
           const nowCell = decodePeriodCell(
             rawNow,
             teachers,
@@ -391,7 +467,24 @@ export function parseFullTimetable(
             changed: changed || removed,
             removed: removed || undefined,
           };
-          if (pOrigin > 0) {
+          if (pOrigin > 0 && !removed) {
+            const origCell = decodePeriodCell(
+              rawOrigin,
+              teachers,
+              subjects,
+              teachersLen,
+            );
+            cell.originalSubject = origCell.subject;
+            cell.originalTeacher = origCell.teacher;
+            if (origCell.teacherIndex >= 0) {
+              cell.originalTeacherIndex = origCell.teacherIndex;
+            }
+          } else if (
+            removed &&
+            changeNotifications &&
+            isComciganMarkedChange(rawNow) === false &&
+            pOrigin > 0
+          ) {
             const origCell = decodePeriodCell(
               rawOrigin,
               teachers,
@@ -417,12 +510,7 @@ export function parseFullTimetable(
 }
 
 function isComciganTeacherName(name: unknown): name is string {
-  return (
-    typeof name === "string" &&
-    name.length > 1 &&
-    name !== "*" &&
-    !isGarbledComciganTeacherName(name)
-  );
+  return typeof name === "string" && looksLikeComciganTeacherName(name);
 }
 
 export function buildComciganTeacherOptions(
@@ -451,12 +539,12 @@ export function buildComciganTeacherOptions(
 export function listTeachersFromTimetableJson(
   jsonText: string,
   teacherCode: string,
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
 ): ComciganTeacherOption[] {
   const data = JSON.parse(jsonText) as RawTimetableJson;
   const teachers = decodeComciganTeachers(
     resolveComciganMaterial(data, teacherCode),
-    comciganVersion,
+    versionOrCtx,
   );
   if (!teachers.length) return [];
   return buildComciganTeacherOptions(teachers);
@@ -465,12 +553,12 @@ export function listTeachersFromTimetableJson(
 export function teachersFromTimetableJson(
   jsonText: string,
   teacherCode: string,
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
 ): string[] {
   const data = JSON.parse(jsonText) as RawTimetableJson;
   return decodeComciganTeachers(
     resolveComciganMaterial(data, teacherCode),
-    comciganVersion,
+    versionOrCtx,
   );
 }
 

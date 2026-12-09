@@ -19,6 +19,9 @@ export function decodeComciganResponse(
   }
   const fields = trimmed.split(":");
   if (fields.length !== 4) {
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      return parseJsonObject(trimmed);
+    }
     throw new Error("Encrypted response protocol mismatch");
   }
   let encVersion = version ?? "enc5";

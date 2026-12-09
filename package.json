@@ -1,6 +1,6 @@
 {
   "name": "schoolutil",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "description": "SchoolUtil — Windows 바탕화면 종합 유틸",
   "main": "dist-electron/bootstrap.js",
   "author": "SchoolUtil",
@@ -31,6 +31,8 @@
     "dist:publish": "npm run build && electron-builder --win --publish always",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
+    "test:comcigan": "npx --yes tsx --test electron/comcigan/nmsb-change.test.ts",
+    "healthcheck:comcigan": "npx --yes tsx scripts/comcigan-healthcheck.mts",
     "icons": "node scripts/generate-icons.mjs",
     "extensions:template": "node scripts/generate-extension-template.mjs"
   },

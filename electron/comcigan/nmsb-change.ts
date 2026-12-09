@@ -1,4 +1,6 @@
 import iconv from "iconv-lite";
+import type { ComciganFieldDecodeContext } from "./field-decode";
+import { ZOH3_XOR_KEY_FALLBACK } from "./zoh3-key";
 
 /** 컴시간 `QnmsbChange` (구 enc*) */
 const QNMSB_XOR_KEY = Buffer.from([
@@ -20,21 +22,26 @@ const D3901_XOR_KEY = Buffer.from(
   "ascii",
 );
 
-type XorKeyId = "d3901" | "x73b" | "modern" | "legacy";
+type XorKeyId = "zoh3" | "d3901" | "x73b" | "modern" | "legacy";
 
-const XOR_KEYS: Record<XorKeyId, Buffer> = {
+const XOR_KEYS: Record<Exclude<XorKeyId, "zoh3">, Buffer> = {
   d3901: D3901_XOR_KEY,
   x73b: X73B_XOR_KEY,
   modern: K0EI_XOR_KEY,
   legacy: QNMSB_XOR_KEY,
 };
 
-const ALL_XOR_KEYS: XorKeyId[] = ["d3901", "x73b", "modern", "legacy"];
+const ALL_STATIC_XOR_KEYS: Exclude<XorKeyId, "zoh3">[] = [
+  "d3901",
+  "x73b",
+  "modern",
+  "legacy",
+];
 
 const BASE64_FIELD = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /** 컴시간 마스킹 성명 (예: 김*, 박○*) */
-const MASKED_TEACHER_NAME =
+export const MASKED_TEACHER_NAME =
   /^[가-힣][가-힣○●◯〇*]{0,6}$/;
 
 function looksLikeQnmsbField(value: string): boolean {
@@ -44,12 +51,31 @@ function looksLikeQnmsbField(value: string): boolean {
   return true;
 }
 
-function keyOrderForVersion(version: string | null | undefined): XorKeyId[] {
+/** `enc4278`, `4278` → `4278` */
+export function normalizeComciganProtocolVersion(
+  version: string | null | undefined,
+): string {
   const v = (version ?? "").trim();
-  if (v === "3901") return ["d3901", "x73b", "modern", "legacy"];
-  if (v === "8253") return ["x73b", "d3901", "modern", "legacy"];
-  if (v === "8701") return ["modern", "d3901", "x73b", "legacy"];
-  return ["d3901", "x73b", "modern", "legacy"];
+  if (!v) return "";
+  const enc = /^enc(\d{4})$/i.exec(v);
+  if (enc) return enc[1]!;
+  if (/^\d{4}$/.test(v)) return v;
+  return v;
+}
+
+function keyOrderForVersion(version: string | null | undefined): XorKeyId[] {
+  const v = normalizeComciganProtocolVersion(version);
+  if (v === "4278") return ["zoh3", "d3901", "x73b", "modern", "legacy"];
+  if (v === "3901") return ["d3901", "zoh3", "x73b", "modern", "legacy"];
+  if (v === "8253") return ["x73b", "d3901", "zoh3", "modern", "legacy"];
+  if (v === "8701") return ["modern", "zoh3", "d3901", "x73b", "legacy"];
+  return ["zoh3", "d3901", "x73b", "modern", "legacy"];
+}
+
+function resolveZoh3Key(ctx?: ComciganFieldDecodeContext | null): Buffer {
+  const sessionKey = ctx?.fieldXorKey;
+  if (sessionKey && sessionKey.length > 0) return sessionKey;
+  return ZOH3_XOR_KEY_FALLBACK;
 }
 
 function xorFieldDecode(raw: Buffer, key: Buffer): string | null {
@@ -94,20 +120,52 @@ function decodeScore(text: string): number {
 
 function collectXorDecodes(
   raw: Buffer,
-  version?: string | null,
+  ctx?: ComciganFieldDecodeContext | null,
 ): string[] {
+  const version = ctx?.version;
   const ordered = keyOrderForVersion(version);
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const id of [...ordered, ...ALL_XOR_KEYS]) {
-    const text = xorFieldDecode(raw, XOR_KEYS[id]);
-    if (!text) continue;
-    const key = text.trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
+  const zoh3Key = resolveZoh3Key(ctx);
+
+  const tryKey = (id: XorKeyId) => {
+    const key = id === "zoh3" ? zoh3Key : XOR_KEYS[id];
+    const text = xorFieldDecode(raw, key);
+    if (!text) return;
+    const trimmed = text.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
     out.push(text);
+  };
+
+  for (const id of ordered) {
+    tryKey(id);
+  }
+  for (const id of ALL_STATIC_XOR_KEYS) {
+    if (ordered.includes(id)) continue;
+    tryKey(id);
+  }
+  if (!ordered.includes("zoh3")) {
+    tryKey("zoh3");
   }
   return out;
+}
+
+function decodeContextFromArgs(
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
+  fieldXorKey?: Buffer | null,
+): ComciganFieldDecodeContext {
+  if (
+    versionOrCtx &&
+    typeof versionOrCtx === "object" &&
+    ("version" in versionOrCtx || "fieldXorKey" in versionOrCtx)
+  ) {
+    return versionOrCtx;
+  }
+  return {
+    version: typeof versionOrCtx === "string" ? versionOrCtx : null,
+    fieldXorKey: fieldXorKey ?? null,
+  };
 }
 
 /** XOR 오판·깨진 문자열 (교사 목록에서만 제외) */
@@ -119,13 +177,23 @@ export function isGarbledComciganTeacherName(text: string): boolean {
   if (/[\u4E00-\u9FFF]/.test(t)) return true;
   if (/\d/.test(t)) return true;
   if (/[‰×³=!@#$%^&]/.test(t)) return true;
+  if (/[()[\]{}<>]/.test(t)) return true;
   return false;
+}
+
+/** 컴시간 교사 선택 목록에 쓸 수 있는 성명인지 */
+export function looksLikeComciganTeacherName(text: string): boolean {
+  const t = text.trim();
+  if (isGarbledComciganTeacherName(t)) return false;
+  return MASKED_TEACHER_NAME.test(t);
 }
 
 export function qnmsbChangeTeacherField(
   encoded: unknown,
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
+  fieldXorKey?: Buffer | null,
 ): string {
+  const ctx = decodeContextFromArgs(versionOrCtx, fieldXorKey);
   if (encoded == null || encoded === "") return "";
   if (typeof encoded !== "string") return String(encoded);
   const plain = encoded.trim();
@@ -139,23 +207,30 @@ export function qnmsbChangeTeacherField(
   }
   if (raw.length === 0) return "";
 
-  const candidates = collectXorDecodes(raw, comciganVersion);
+  const candidates = collectXorDecodes(raw, ctx);
+  for (const candidate of candidates) {
+    const trimmed = candidate.trim();
+    if (looksLikeComciganTeacherName(trimmed)) return trimmed;
+  }
+
   if (candidates.length > 0) {
     const best = candidates.reduce((a, b) =>
       decodeScore(a) >= decodeScore(b) ? a : b,
     );
-    if (!isGarbledComciganTeacherName(best)) return best.trim();
+    if (looksLikeComciganTeacherName(best)) return best.trim();
   }
 
-  const fallback = qnmsbChange(encoded, comciganVersion);
-  if (isGarbledComciganTeacherName(fallback)) return "";
+  const fallback = qnmsbChange(encoded, ctx);
+  if (!looksLikeComciganTeacherName(fallback)) return "";
   return fallback.trim();
 }
 
 export function qnmsbChange(
   encoded: unknown,
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
+  fieldXorKey?: Buffer | null,
 ): string {
+  const ctx = decodeContextFromArgs(versionOrCtx, fieldXorKey);
   if (encoded == null || encoded === "") return "";
   if (typeof encoded !== "string") return String(encoded);
   if (!looksLikeQnmsbField(encoded)) return encoded;
@@ -168,7 +243,7 @@ export function qnmsbChange(
   }
   if (raw.length === 0) return "";
 
-  const candidates = collectXorDecodes(raw, comciganVersion);
+  const candidates = collectXorDecodes(raw, ctx);
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
     if (/^\d{4,7}$/.test(trimmed)) return trimmed;
@@ -182,9 +257,11 @@ export function qnmsbChange(
 
 export function qnmsbChangeNumber(
   encoded: unknown,
-  comciganVersion?: string | null,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
+  fieldXorKey?: Buffer | null,
 ): number | null {
-  const plain = qnmsbChange(encoded, comciganVersion).trim();
+  const ctx = decodeContextFromArgs(versionOrCtx, fieldXorKey);
+  const plain = qnmsbChange(encoded, ctx).trim();
   if (!plain) return null;
   const n = Number(plain);
   return Number.isFinite(n) ? n : null;
