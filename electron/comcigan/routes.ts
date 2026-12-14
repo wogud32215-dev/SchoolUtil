@@ -81,20 +81,24 @@ function parseDataCodes8701(
     /f856wT\('(\d{4,7})_'/.exec(content)?.[1];
   const teacherCode =
     /성명=\w+\(자료\.([A-Z]{3}\d{3})\[th\]/.exec(content)?.[1] ??
+    /O04w\(자료\.([A-Z]{3}\d{3})\[th\]/.exec(content)?.[1] ??
     /S15X\(자료\.([A-Z]{3}\d{3})\[th\]/.exec(content)?.[1] ??
     /yI8z\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /Hg6GVP\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1];
   const subjectCode =
     /과목명=\w+\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1] ??
+    /Cd8g\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1] ??
     /yU6G\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1] ??
     /gT3x\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /BIGW1o\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1];
   const originalCode =
+    /uD6R=KG40\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /t3qm=n4er\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /원자료=\w+\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /원자료=Q자료\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     "";
   const dayCode =
+    /Y6Di=KG40\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /rQN1=n4er\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /일일자료=\w+\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /일일자료=Q자료\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??

@@ -1,6 +1,6 @@
 import iconv from "iconv-lite";
 import type { ComciganFieldDecodeContext } from "./field-decode";
-import { ZOH3_XOR_KEY_FALLBACK } from "./zoh3-key";
+import { FIELD_XOR_KEY_FALLBACKS } from "./zoh3-key";
 
 /** 컴시간 `QnmsbChange` (구 enc*) */
 const QNMSB_XOR_KEY = Buffer.from([
@@ -65,6 +65,7 @@ export function normalizeComciganProtocolVersion(
 
 function keyOrderForVersion(version: string | null | undefined): XorKeyId[] {
   const v = normalizeComciganProtocolVersion(version);
+  if (v === "7111") return ["zoh3", "d3901", "x73b", "modern", "legacy"];
   if (v === "4278") return ["zoh3", "d3901", "x73b", "modern", "legacy"];
   if (v === "3901") return ["d3901", "zoh3", "x73b", "modern", "legacy"];
   if (v === "8253") return ["x73b", "d3901", "zoh3", "modern", "legacy"];
@@ -72,10 +73,14 @@ function keyOrderForVersion(version: string | null | undefined): XorKeyId[] {
   return ["zoh3", "d3901", "x73b", "modern", "legacy"];
 }
 
-function resolveZoh3Key(ctx?: ComciganFieldDecodeContext | null): Buffer {
+function fieldXorKeysToTry(ctx?: ComciganFieldDecodeContext | null): Buffer[] {
+  const out: Buffer[] = [];
   const sessionKey = ctx?.fieldXorKey;
-  if (sessionKey && sessionKey.length > 0) return sessionKey;
-  return ZOH3_XOR_KEY_FALLBACK;
+  if (sessionKey && sessionKey.length > 0) out.push(sessionKey);
+  for (const fb of FIELD_XOR_KEY_FALLBACKS) {
+    if (!out.some((k) => k.equals(fb))) out.push(fb);
+  }
+  return out;
 }
 
 function xorFieldDecode(raw: Buffer, key: Buffer): string | null {
@@ -126,11 +131,19 @@ function collectXorDecodes(
   const ordered = keyOrderForVersion(version);
   const seen = new Set<string>();
   const out: string[] = [];
-  const zoh3Key = resolveZoh3Key(ctx);
+  const tryFieldXorKeys = () => {
+    for (const key of fieldXorKeysToTry(ctx)) {
+      const text = xorFieldDecode(raw, key);
+      if (!text) continue;
+      const trimmed = text.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(text);
+    }
+  };
 
-  const tryKey = (id: XorKeyId) => {
-    const key = id === "zoh3" ? zoh3Key : XOR_KEYS[id];
-    const text = xorFieldDecode(raw, key);
+  const tryKey = (id: Exclude<XorKeyId, "zoh3">) => {
+    const text = xorFieldDecode(raw, XOR_KEYS[id]);
     if (!text) return;
     const trimmed = text.trim();
     if (!trimmed || seen.has(trimmed)) return;
@@ -138,18 +151,19 @@ function collectXorDecodes(
     out.push(text);
   };
 
+  const orderedHasZoh3 = ordered.includes("zoh3");
   for (const id of ordered) {
-    tryKey(id);
+    if (id === "zoh3") tryFieldXorKeys();
+    else tryKey(id);
   }
   for (const id of ALL_STATIC_XOR_KEYS) {
     if (ordered.includes(id)) continue;
     tryKey(id);
   }
-  if (!ordered.includes("zoh3")) {
-    tryKey("zoh3");
-  }
+  if (!orderedHasZoh3) tryFieldXorKeys();
   return out;
 }
+
 
 function decodeContextFromArgs(
   versionOrCtx?: string | null | ComciganFieldDecodeContext,

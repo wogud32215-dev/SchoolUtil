@@ -7,6 +7,7 @@ import {
 } from "./release-notes";
 import {
   collectHighlightsBetween,
+  compareSemver,
   formatReleaseNotesForNotification,
 } from "../src/data/releaseNotes";
 
@@ -79,11 +80,14 @@ function resolvePreviousVersionForUpgradeNotice(): string | null {
   const settings = getState().settings;
   const acknowledged = settings.acknowledgedAppVersion?.trim() ?? "";
   const lastLaunched = settings.lastLaunchedAppVersion?.trim() ?? "";
-  if (acknowledged && acknowledged !== current) return acknowledged;
-  if (!acknowledged && lastLaunched && lastLaunched !== current) {
-    return lastLaunched;
-  }
-  return null;
+  const candidate =
+    acknowledged && acknowledged !== current
+      ? acknowledged
+      : !acknowledged && lastLaunched && lastLaunched !== current
+        ? lastLaunched
+        : "";
+  if (!candidate || compareSemver(candidate, current) >= 0) return null;
+  return candidate;
 }
 
 function seedAcknowledgedAppVersionIfNeeded(): void {

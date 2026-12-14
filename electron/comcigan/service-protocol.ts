@@ -1,4 +1,4 @@
-import { parseZoh3XorKeyFromServicePage } from "./zoh3-key";
+import { parseFieldXorKeyFromServicePage } from "./zoh3-key";
 
 export type ServiceProtocol = {
   /** legacy GET: 예 `./36179?73629l` */
@@ -108,7 +108,7 @@ function parsePost8701Protocol(content: string): ServiceProtocol | null {
 }
 
 export function parseServiceProtocol(content: string): ServiceProtocol {
-  const fieldXorKey = parseZoh3XorKeyFromServicePage(content);
+  const fieldXorKey = parseFieldXorKeyFromServicePage(content);
   const post8701 = parsePost8701Protocol(content);
   if (post8701) return { ...post8701, fieldXorKey };
 

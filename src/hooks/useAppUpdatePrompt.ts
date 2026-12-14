@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   collectHighlightsBetween,
+  compareSemver,
   mergeReleaseHighlights,
 } from "@/data/releaseNotes";
 
@@ -229,9 +230,10 @@ function resolvePreviousForCompleteNotice(
 ): string | null {
   const ack = acknowledgedAppVersion?.trim() ?? "";
   const last = lastLaunchedAppVersion?.trim() ?? "";
-  if (ack && ack !== current) return ack;
-  if (!ack && last && last !== current) return last;
-  return null;
+  const candidate =
+    ack && ack !== current ? ack : !ack && last && last !== current ? last : "";
+  if (!candidate || compareSemver(candidate, current) >= 0) return null;
+  return candidate;
 }
 
 /** 재시작 후 버전이 바뀌었을 때 «업데이트 완료» 배너 */
@@ -247,6 +249,7 @@ export function useUpdateCompleteNotice({
   const [releaseNotes, setReleaseNotes] = useState<string[]>([]);
 
   const applyUpgradePayload = useCallback((payload: AppUpgradedPayload) => {
+    if (compareSemver(payload.previousVersion, payload.version) >= 0) return;
     setVersion(payload.version);
     setPreviousVersion(payload.previousVersion);
     setReleaseNotes(

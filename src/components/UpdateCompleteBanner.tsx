@@ -1,3 +1,4 @@
+import { compareSemver } from "@/data/releaseNotes";
 import { UpdateReleaseNotesList } from "@/components/UpdateReleaseNotesList";
 
 type Props = {
@@ -14,7 +15,9 @@ export function UpdateCompleteBanner({
   onDismiss,
 }: Props) {
   const versionLabel =
-    previousVersion && previousVersion !== version
+    previousVersion &&
+    previousVersion !== version &&
+    compareSemver(previousVersion, version) < 0
       ? `v${previousVersion} → v${version}`
       : `v${version}`;
 

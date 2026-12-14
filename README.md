@@ -1,11 +1,11 @@
 # SchoolUtil
 
-Windows용 설치형 바탕화면 종합 유틸 (Electron + React + Vite). **버전 1.1.4**
+Windows용 설치형 바탕화면 종합 유틸 (Electron + React + Vite). **버전 1.1.5**
 
 ## 다운로드 (설치)
 
 최신 설치 파일: **[GitHub Releases — latest](https://github.com/wogud32215-dev/SchoolUtil/releases/latest)**  
-파일 이름 예: `SchoolUtil-Setup-1.1.4.exe`
+파일 이름 예: `SchoolUtil-Setup-1.1.5.exe`
 
 설치 후 **설정**(하단 톱니바퀴)에서 «데이터 백업 · 업데이트»를 볼 수 있습니다. 새 버전은 **설정을 열지 않아도** 상단 배너로 안내되며, 필요할 때 «업데이트 확인»으로 수동 확인도 할 수 있습니다.
 
@@ -252,6 +252,12 @@ npm run dist
    npm run dist
    ```
 3. **받은편지함 정리**: 제목이 `[SchoolUtil]`로 시작하므로 메일 규칙·필터에 활용하세요.
+
+## 변경 (1.1.5)
+
+- **컴시간**: `7111`·`h83b` 필드 XOR — `/st` 페이지에서 키 자동 추출 (Zoh3 등 함수명 변경 대응)
+- **컴시간**: `ZXX343`/`IUW374` 이중 그리드로 교체·빠짐 반영
+- **업데이트**: 실제 업그레이드일 때만 `v이전 → v현재` 배너 표시
 
 ## 변경 (1.1.4)
 

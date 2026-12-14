@@ -242,7 +242,14 @@ export function inferTimetableDataCodes(data: RawTimetableJson): {
 
   let originalCode = gridCodes[0]!;
   let dayCode = gridCodes[1]!;
-  if (gridCodes.length === 2) {
+  const zxxGrid = gridCodes.find((c) => c.startsWith("Z"));
+  const dayGrid = gridCodes.find(
+    (c) => c.startsWith("IU") || c.startsWith("UM"),
+  );
+  if (zxxGrid && dayGrid && zxxGrid !== dayGrid) {
+    originalCode = zxxGrid;
+    dayCode = dayGrid;
+  } else if (gridCodes.length === 2) {
     const aDepth = nestedDepth(resolveComciganMaterial(data, originalCode));
     const bDepth = nestedDepth(resolveComciganMaterial(data, dayCode));
     if (aDepth < bDepth) {

@@ -6,6 +6,14 @@ export type ReleaseNotesEntry = {
 
 export const RELEASE_NOTES_CATALOG: ReleaseNotesEntry[] = [
   {
+    version: "1.1.5",
+    highlights: [
+      "컴시간: 7111 프로토콜·h83b 필드 XOR 자동 추출 (함수명 변경 대응)",
+      "컴시간: ZXX343/IUW374 이중 그리드(변경·빠짐) 경로 복구",
+      "업데이트 완료 배너: 실제 업그레이드일 때만 버전 화살표 표시",
+    ],
+  },
+  {
     version: "1.1.4",
     highlights: [
       "컴시간: 4278 프로토콜·Zoh3 필드 복호화 (학교 검색·교사·시간표)",
