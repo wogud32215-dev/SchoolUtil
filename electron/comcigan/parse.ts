@@ -169,100 +169,221 @@ function nestedDepth(value: unknown): number {
   return 1 + Math.max(...value.map((item) => nestedDepth(item)));
 }
 
-function isLikelyTeacherList(value: unknown): boolean {
-  if (!Array.isArray(value) || value.length < 5) return false;
-  return value.every(
-    (item) =>
-      typeof item === "string" ||
-      typeof item === "number" ||
-      item === "*" ||
-      item === "",
-  );
-}
-
-function isLikelySubjectList(value: unknown): boolean {
-  if (!Array.isArray(value) || value.length < 5) return false;
-  return value.every((item) => typeof item === "string" || typeof item === "number");
-}
-
-export function inferTimetableDataCodes(data: RawTimetableJson): {
+export type ComciganTimetableDataCodes = {
   teacherCode: string;
   subjectCode: string;
   originalCode: string;
   dayCode: string;
-} | null {
+  /** 교사별 일일 시간표 (`[교사][요일][교시]`) — 교차 검증용 */
+  teacherGridCode?: string;
+};
+
+const MATERIAL_KEY = /^[A-Z]{3}\d{3}$/;
+
+function materialPool(data: RawTimetableJson): Record<string, unknown> {
   const pool: Record<string, unknown> = { ...data };
   const bag = data.자료;
   if (bag && typeof bag === "object" && !Array.isArray(bag)) {
     Object.assign(pool, bag as Record<string, unknown>);
   }
+  return pool;
+}
 
-  let teacherCode = "";
-  let teacherLen = 0;
-  let subjectCode = "";
-  let subjectLen = 0;
-  const gridCodes: string[] = [];
-
-  for (const [key, value] of Object.entries(pool)) {
-    if (!/^[A-Z]{3}\d{3}$/.test(key)) continue;
-    if (isLikelyTeacherList(value)) {
-      const len = (value as unknown[]).length;
-      if (len > teacherLen) {
-        teacherCode = key;
-        teacherLen = len;
-      }
-      continue;
-    }
-    if (isLikelySubjectList(value)) {
-      const len = (value as unknown[]).length;
-      if (len > subjectLen) {
-        subjectCode = key;
-        subjectLen = len;
-      }
-      continue;
-    }
-    if (nestedDepth(value) >= 4) {
-      gridCodes.push(key);
-    }
-  }
-
-  if (!teacherCode || !subjectCode || gridCodes.length < 1) {
-    return null;
-  }
-
-  if (gridCodes.length === 1) {
-    const grid = gridCodes[0]!;
-    return {
-      teacherCode,
-      subjectCode,
-      originalCode: grid,
-      dayCode: grid,
-    };
-  }
-
-  let originalCode = gridCodes[0]!;
-  let dayCode = gridCodes[1]!;
-  const zxxGrid = gridCodes.find((c) => c.startsWith("Z"));
-  const dayGrid = gridCodes.find(
-    (c) => c.startsWith("IU") || c.startsWith("UM"),
+function isCodeList(value: unknown): value is unknown[] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 2 &&
+    value.every((item) => typeof item === "string" || typeof item === "number")
   );
-  if (zxxGrid && dayGrid && zxxGrid !== dayGrid) {
-    originalCode = zxxGrid;
-    dayCode = dayGrid;
-  } else if (gridCodes.length === 2) {
-    const aDepth = nestedDepth(resolveComciganMaterial(data, originalCode));
-    const bDepth = nestedDepth(resolveComciganMaterial(data, dayCode));
-    if (aDepth < bDepth) {
+}
+
+function readTeacherCount(pool: Record<string, unknown>): number | null {
+  const n = Number(pool["교사수"]);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function readGradeClassCounts(pool: Record<string, unknown>): number[] | null {
+  const raw = pool["학급수"];
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  if (!raw.every((n) => typeof n === "number")) return null;
+  return raw as number[];
+}
+
+/** 컴시간 `자료.분리` (없으면 100 — 공식 페이지와 동일) */
+function readSeparator(pool: Record<string, unknown>): number {
+  const n = Number(pool["분리"]);
+  return Number.isInteger(n) && n > 0 ? n : 100;
+}
+
+function isLessonValue(raw: unknown): boolean {
+  if (typeof raw === "number") return raw > 0;
+  if (typeof raw !== "string") return false;
+  return /^>?\d+$/.test(raw.trim()) && parsePeriodCode(raw) > 0;
+}
+
+/** `[학년수, [반수, [요일수, [교시수, 코드…]…]…]…]` 형태인지 */
+function isClassGrid(value: unknown, gradeClassCounts: number[] | null): boolean {
+  if (!Array.isArray(value) || typeof value[0] !== "number") return false;
+  const grades = value[0];
+  if (!Number.isInteger(grades) || grades < 1 || grades > 12) return false;
+  if (value.length < grades + 1) return false;
+  if (gradeClassCounts && gradeClassCounts.length - 1 !== grades) return false;
+  for (let g = 1; g <= grades; g++) {
+    const row = value[g];
+    if (!Array.isArray(row) || typeof row[0] !== "number") return false;
+  }
+  return nestedDepth(value) >= 4;
+}
+
+function scanClassGrid(value: unknown[]): { lessons: number; markers: number } {
+  let lessons = 0;
+  let markers = 0;
+  for (let g = 1; g < value.length; g++) {
+    const grade = value[g];
+    if (!Array.isArray(grade)) continue;
+    for (let c = 1; c < grade.length; c++) {
+      const cls = grade[c];
+      if (!Array.isArray(cls)) continue;
+      for (let d = 1; d < cls.length; d++) {
+        const day = cls[d];
+        if (!Array.isArray(day)) continue;
+        for (let p = 1; p < day.length; p++) {
+          const raw = day[p];
+          if (isLessonValue(raw)) lessons++;
+          if (isComciganMarkedChange(raw)) markers++;
+        }
+      }
+    }
+  }
+  return { lessons, markers };
+}
+
+function isTeacherGrid(value: unknown, teacherCount: number | null): boolean {
+  return (
+    teacherCount != null &&
+    Array.isArray(value) &&
+    value[0] === teacherCount &&
+    value.length === teacherCount + 1 &&
+    nestedDepth(value) >= 3
+  );
+}
+
+/**
+ * 응답(payload) 구조로 자료 코드를 판별한다.
+ * 컴시간은 업데이트마다 자료 코드·페이지 변수명을 바꾸므로 페이지 정규식(`hint`)은
+ * 참고만 하고, 실제 응답과 맞지 않으면 구조 판별 결과를 쓴다.
+ */
+export function resolveTimetableDataCodes(
+  data: RawTimetableJson,
+  hint?: Partial<ComciganTimetableDataCodes>,
+): ComciganTimetableDataCodes | null {
+  const pool = materialPool(data);
+  const teacherCount = readTeacherCount(pool);
+  const gradeClassCounts = readGradeClassCounts(pool);
+
+  const lists: { key: string; value: unknown[] }[] = [];
+  const classGrids: { key: string; markers: number }[] = [];
+  let teacherGridCode = "";
+  for (const [key, value] of Object.entries(pool)) {
+    if (!MATERIAL_KEY.test(key)) continue;
+    if (isCodeList(value)) {
+      lists.push({ key, value });
+      continue;
+    }
+    if (isTeacherGrid(value, teacherCount)) {
+      teacherGridCode ||= key;
+      continue;
+    }
+    if (isClassGrid(value, gradeClassCounts)) {
+      const scan = scanClassGrid(value as unknown[]);
+      if (scan.lessons > 0) classGrids.push({ key, markers: scan.markers });
+    }
+  }
+
+  const hintList = (code: string | undefined) =>
+    code ? lists.find((l) => l.key === code) : undefined;
+
+  // 교사 목록: 첫 칸이 문자열(빈 이름), 길이 = 교사수 + 1
+  const teacherFits = (l: { value: unknown[] }) =>
+    typeof l.value[0] === "string" &&
+    (teacherCount == null || l.value.length === teacherCount + 1);
+  const hintedTeacher = hintList(hint?.teacherCode);
+  const teacher =
+    hintedTeacher && teacherFits(hintedTeacher)
+      ? hintedTeacher
+      : [...lists]
+          .filter(teacherFits)
+          .sort((a, b) => b.value.length - a.value.length)[0];
+  if (!teacher) return null;
+
+  // 과목 목록: 첫 칸이 과목 수(숫자)
+  const rest = lists.filter((l) => l.key !== teacher.key);
+  const hintedSubject = hintList(hint?.subjectCode);
+  const subject =
+    hintedSubject && hintedSubject.key !== teacher.key
+      ? hintedSubject
+      : ([...rest]
+          .filter((l) => typeof l.value[0] === "number")
+          .sort((a, b) => b.value.length - a.value.length)[0] ??
+        [...rest].sort((a, b) => b.value.length - a.value.length)[0]);
+  if (!subject) return null;
+
+  let originalCode = "";
+  let dayCode = "";
+  const gridKeys = classGrids.map((g) => g.key);
+  if (classGrids.length >= 2) {
+    const hintPairOk =
+      !!hint?.originalCode &&
+      !!hint?.dayCode &&
+      hint.originalCode !== hint.dayCode &&
+      gridKeys.includes(hint.originalCode) &&
+      gridKeys.includes(hint.dayCode);
+    if (hintPairOk) {
+      originalCode = hint!.originalCode!;
+      dayCode = hint!.dayCode!;
+    } else {
+      const marked = classGrids.find((g) => g.markers > 0)?.key;
+      const hintedDay =
+        hint?.dayCode && gridKeys.includes(hint.dayCode) ? hint.dayCode : "";
+      dayCode = marked ?? (hintedDay || gridKeys[1]!);
+      const hintedOriginal =
+        hint?.originalCode &&
+        hint.originalCode !== dayCode &&
+        gridKeys.includes(hint.originalCode)
+          ? hint.originalCode
+          : "";
+      originalCode = hintedOriginal || gridKeys.find((k) => k !== dayCode)!;
+    }
+    // 변경 표시(`>`)는 일일 자료에만 붙는다
+    const markersOf = (key: string) =>
+      classGrids.find((g) => g.key === key)?.markers ?? 0;
+    if (markersOf(originalCode) > 0 && markersOf(dayCode) === 0) {
       [originalCode, dayCode] = [dayCode, originalCode];
     }
+  } else if (classGrids.length === 1) {
+    originalCode = gridKeys[0]!;
+    dayCode = gridKeys[0]!;
+  } else {
+    const exists = (code: string | undefined) =>
+      !!code && nestedDepth(resolveComciganMaterial(data, code)) >= 4;
+    if (!exists(hint?.originalCode) || !exists(hint?.dayCode)) return null;
+    originalCode = hint!.originalCode!;
+    dayCode = hint!.dayCode!;
   }
 
   return {
-    teacherCode,
-    subjectCode,
+    teacherCode: teacher.key,
+    subjectCode: subject.key,
     originalCode,
     dayCode,
+    teacherGridCode: teacherGridCode || undefined,
   };
+}
+
+export function inferTimetableDataCodes(
+  data: RawTimetableJson,
+): ComciganTimetableDataCodes | null {
+  return resolveTimetableDataCodes(data);
 }
 
 function resolveComciganMaterial(
@@ -286,40 +407,14 @@ export function isComciganMarkedChange(raw: unknown): boolean {
   return typeof raw === "string" && raw.trim().startsWith(">");
 }
 
+/** 공식 페이지 `baSplit`과 같은 기준으로 변경 여부를 판단한다 */
 function comciganCellChanged(
   rawNow: unknown,
   rawOrigin: unknown,
-  pNow: number,
-  pOrigin: number,
   changeNotifications: boolean,
-  teachers: string[],
-  subjects: string[],
-  teachersLen: number,
 ): boolean {
-  if (!changeNotifications) {
-    return (
-      rawNow !== rawOrigin &&
-      (pNow !== pOrigin || String(rawNow) !== String(rawOrigin))
-    );
-  }
-  if (isComciganMarkedChange(rawNow)) return true;
-  if (pOrigin > 0 && pNow === 0) return true;
-  if (pOrigin > 0 && pNow > 0) {
-    const nowCell = decodePeriodCell(rawNow, teachers, subjects, teachersLen);
-    const origCell = decodePeriodCell(
-      rawOrigin,
-      teachers,
-      subjects,
-      teachersLen,
-    );
-    if (
-      nowCell.teacherIndex !== origCell.teacherIndex ||
-      nowCell.subject !== origCell.subject
-    ) {
-      return true;
-    }
-  }
-  return false;
+  if (changeNotifications) return isComciganMarkedChange(rawNow);
+  return String(rawNow ?? 0) !== String(rawOrigin ?? 0);
 }
 
 /** 교시 코드: 숫자 또는 교체 표시 접두(`>13013` 등) */
@@ -334,18 +429,47 @@ export function parsePeriodCode(raw: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * 학급 시간표 코드 → 교사·과목 인덱스.
+ * 공식 `baSplit`: 3자리씩 끊어 교사 = 끝 3자리, 과목 = 나머지 % 분리.
+ */
+export function splitClassLessonCode(
+  code: number,
+  separator: number,
+): { teacherIndex: number; subjectIndex: number } {
+  return {
+    teacherIndex: code % 1000,
+    subjectIndex: Math.floor(code / 1000) % separator,
+  };
+}
+
+/** 교사 시간표 코드 → 학급 번호(학년×100+반)·과목 인덱스 (공식 `mTh`/`mSb`) */
+export function splitTeacherLessonCode(
+  code: number,
+  separator: number,
+): { classNumber: number; subjectIndex: number } {
+  if (separator === 100) {
+    return { classNumber: Math.floor(code / 100), subjectIndex: code % 100 };
+  }
+  return {
+    classNumber: code % separator,
+    subjectIndex: Math.floor(code / separator),
+  };
+}
+
 function decodePeriodCell(
   raw: unknown,
   teachers: string[],
   subjects: string[],
-  teachersLen: number,
+  separator: number,
 ): { subject: string; teacher: string; teacherIndex: number } {
   const code = parsePeriodCode(raw);
   if (!code) {
     return { subject: "", teacher: "", teacherIndex: -1 };
   }
-  const teacherIndex = code % 10 ** teachersLen;
-  const subject = subjects[(code / 10 ** (teachersLen + 1)) | 0] ?? "";
+  const split = splitClassLessonCode(code, separator);
+  const teacherIndex = split.teacherIndex;
+  const subject = subjects[split.subjectIndex] ?? "";
   const teacher = teachers[teacherIndex] ?? "";
   return {
     subject: subject && subject !== "19" ? subject : subject ? "—" : "",
@@ -369,32 +493,19 @@ function resolvePeriodsPerDay(
   return undefined;
 }
 
-function dayBaselinePeriod(
-  grid: number[][][][],
-  gi: number,
-  ci: number,
-  di: number,
-): number {
-  const raw = grid[gi]?.[ci]?.[di]?.[0];
-  return parsePeriodCode(raw);
-}
+const MAX_PERIODS = 12;
 
 export function parseFullTimetable(
   jsonText: string,
-  codes: {
-    teacherCode: string;
-    subjectCode: string;
-    originalCode: string;
-    dayCode: string;
-  },
+  codes: Partial<ComciganTimetableDataCodes>,
   versionOrCtx?: string | null | ComciganFieldDecodeContext,
 ): ComciganLessonCell[][][][] {
   const decodeCtx = asDecodeCtx(versionOrCtx);
   const data = JSON.parse(jsonText) as RawTimetableJson;
-  const resolved =
-    !codes.originalCode || !codes.dayCode
-      ? (inferTimetableDataCodes(data) ?? codes)
-      : codes;
+  const resolved = resolveTimetableDataCodes(data, codes);
+  if (!resolved) {
+    throw new Error("컴시간 시간표 응답을 읽지 못했습니다.");
+  }
   const teachers = decodeComciganTeachers(
     resolveComciganMaterial(data, resolved.teacherCode),
     decodeCtx,
@@ -414,12 +525,9 @@ export function parseFullTimetable(
     throw new Error("컴시간 시간표 응답을 읽지 못했습니다.");
   }
 
-  const singleGrid =
-    resolved.originalCode === resolved.dayCode &&
-    resolved.originalCode.length > 0;
   const changeNotifications = String(data["변경알림"] ?? "") === "1";
   const periodsPerDay = resolvePeriodsPerDay(data);
-  const teachersLen = Math.floor(Math.log10(teachers.length - 1)) + 1;
+  const separator = readSeparator(materialPool(data));
 
   const result: ComciganLessonCell[][][][] = [];
 
@@ -429,74 +537,56 @@ export function parseFullTimetable(
       const classRow: ComciganLessonCell[][] = [];
       for (let di = 1; di < (now[gi][ci]?.length ?? 0); di++) {
         const dayRow: ComciganLessonCell[] = [];
-        const baseline = singleGrid
-          ? dayBaselinePeriod(now, gi, ci, di)
-          : 0;
-        const maxPeriod =
-          periodsPerDay?.[gi]?.[di] ??
-          (now[gi]?.[ci]?.[di]?.length ?? 1) - 1;
-        for (let pi = 1; pi < (now[gi][ci][di]?.length ?? 0); pi++) {
-          const rawNow = now[gi][ci][di][pi];
-          const rawOrigin = original[gi]?.[ci]?.[di]?.[pi];
+        const nowDay = now[gi]?.[ci]?.[di];
+        const origDay = original[gi]?.[ci]?.[di];
+        const dayLessonCount = parsePeriodCode(nowDay?.[0]);
+        const scheduledPeriods = Number(periodsPerDay?.[gi]?.[di] ?? 0) || 0;
+        // 일일 자료가 원 자료보다 짧으면 뒤쪽 교시가 빠진 것이므로 둘 중 긴 쪽까지 본다
+        const lastPeriod = Math.min(
+          MAX_PERIODS,
+          Math.max(
+            (nowDay?.length ?? 1) - 1,
+            (origDay?.length ?? 1) - 1,
+            scheduledPeriods,
+          ),
+        );
+        for (let pi = 1; pi <= lastPeriod; pi++) {
+          const rawNow = nowDay?.[pi];
+          const rawOrigin = origDay?.[pi];
           const pNow = parsePeriodCode(rawNow);
           const pOrigin = parsePeriodCode(rawOrigin);
           let changed = comciganCellChanged(
             rawNow,
             rawOrigin,
-            pNow,
-            pOrigin,
             changeNotifications,
-            teachers,
-            subjects,
-            teachersLen,
           );
-          let removed = pOrigin > 0 && pNow === 0;
           if (
-            singleGrid &&
-            changeNotifications &&
             pNow === 0 &&
-            pi > baseline &&
-            pi <= maxPeriod
+            pi > dayLessonCount &&
+            pi <= scheduledPeriods
           ) {
-            removed = true;
             changed = true;
           }
+          const removed = changed && pNow === 0;
           const nowCell = decodePeriodCell(
             rawNow,
             teachers,
             subjects,
-            teachersLen,
+            separator,
           );
           const cell: ComciganLessonCell = {
             subject: nowCell.subject,
             teacher: nowCell.teacher,
             teacherIndex: nowCell.teacherIndex,
-            changed: changed || removed,
+            changed,
             removed: removed || undefined,
           };
-          if (pOrigin > 0 && !removed) {
+          if (pOrigin > 0) {
             const origCell = decodePeriodCell(
               rawOrigin,
               teachers,
               subjects,
-              teachersLen,
-            );
-            cell.originalSubject = origCell.subject;
-            cell.originalTeacher = origCell.teacher;
-            if (origCell.teacherIndex >= 0) {
-              cell.originalTeacherIndex = origCell.teacherIndex;
-            }
-          } else if (
-            removed &&
-            changeNotifications &&
-            isComciganMarkedChange(rawNow) === false &&
-            pOrigin > 0
-          ) {
-            const origCell = decodePeriodCell(
-              rawOrigin,
-              teachers,
-              subjects,
-              teachersLen,
+              separator,
             );
             cell.originalSubject = origCell.subject;
             cell.originalTeacher = origCell.teacher;
@@ -514,6 +604,60 @@ export function parseFullTimetable(
   }
 
   return result;
+}
+
+export type ComciganTeacherGridLesson = {
+  /** 학년×100+반 (예 "204") */
+  classCode: string;
+  subject: string;
+  changed: boolean;
+};
+
+/**
+ * 컴시간 교사별 일일 시간표 → `[요일 0~4][교시 0~]` 수업 (없으면 null).
+ * 학급 자료에는 교사가 한 명만 들어가므로 협력수업 교사는 이 자료로만 알 수 있다.
+ * 응답에 교사 시간표가 없으면 null.
+ */
+export function parseTeacherGridLessons(
+  jsonText: string,
+  codes: Partial<ComciganTimetableDataCodes>,
+  teacherIndex: number,
+  versionOrCtx?: string | null | ComciganFieldDecodeContext,
+): (ComciganTeacherGridLesson | null)[][] | null {
+  const data = JSON.parse(jsonText) as RawTimetableJson;
+  const resolved = resolveTimetableDataCodes(data, codes);
+  if (!resolved?.teacherGridCode) return null;
+  const grid = resolveComciganMaterial(data, resolved.teacherGridCode);
+  if (!Array.isArray(grid)) return null;
+  const row = grid[teacherIndex];
+  if (!Array.isArray(row)) return null;
+  const subjects = decodeComciganSubjects(
+    resolveComciganMaterial(data, resolved.subjectCode),
+    asDecodeCtx(versionOrCtx),
+  );
+  const separator = readSeparator(materialPool(data));
+  const out: (ComciganTeacherGridLesson | null)[][] = [];
+  for (let di = 1; di <= 5; di++) {
+    const day = row[di];
+    const periods: (ComciganTeacherGridLesson | null)[] = [];
+    if (Array.isArray(day)) {
+      for (let pi = 1; pi < day.length && pi <= MAX_PERIODS; pi++) {
+        const code = parsePeriodCode(day[pi]);
+        if (code <= 0) {
+          periods.push(null);
+          continue;
+        }
+        const split = splitTeacherLessonCode(code, separator);
+        periods.push({
+          classCode: String(split.classNumber),
+          subject: subjects[split.subjectIndex] ?? "",
+          changed: isComciganMarkedChange(day[pi]),
+        });
+      }
+    }
+    out.push(periods);
+  }
+  return out;
 }
 
 function isComciganTeacherName(name: unknown): name is string {

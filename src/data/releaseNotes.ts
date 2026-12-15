@@ -6,6 +6,14 @@ export type ReleaseNotesEntry = {
 
 export const RELEASE_NOTES_CATALOG: ReleaseNotesEntry[] = [
   {
+    version: "1.1.6",
+    highlights: [
+      "컴시간: 원·일일 자료 구조 판별 — 교체·결강 누락 수정",
+      "컴시간: 교사별 일일 자료·세션 키 과목 복호화(협력수업·깨진 과목명)",
+      "컴시간: healthcheck·단위 테스트·동기화 자료 불일치 경고",
+    ],
+  },
+  {
     version: "1.1.5",
     highlights: [
       "컴시간: 7111 프로토콜·h83b 필드 XOR 자동 추출 (함수명 변경 대응)",

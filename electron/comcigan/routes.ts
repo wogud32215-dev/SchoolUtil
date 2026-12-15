@@ -2,7 +2,7 @@ import iconv from "iconv-lite";
 import { decodeServicePage } from "./service-page";
 import { parseServiceProtocol, type ServiceProtocol } from "./service-protocol";
 import { fetchText } from "./http";
-import { inferTimetableDataCodes } from "./parse";
+import { resolveTimetableDataCodes } from "./parse";
 
 export type ComciganRoutes = {
   mainRoute: string;
@@ -91,17 +91,23 @@ function parseDataCodes8701(
     /yU6G\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1] ??
     /gT3x\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     /BIGW1o\(자료\.([A-Z]{3}\d{3})\[sb\]/.exec(content)?.[1];
+  // 변수·함수 이름은 컴시간 업데이트마다 바뀌므로 이름 없이 구조로만 찾는다:
+  // `A=f(자료.원[학년][반][요일][교시]);B=f(자료.일일[학년][반][요일][교시])`
+  const gridPair =
+    /\w+=\w+\(자료\.([A-Z]{3}\d{3})\[학년\]\[반\]\[요일\]\[교시\]\);\s*\w+=\w+\(자료\.([A-Z]{3}\d{3})\[학년\]\[반\]\[요일\]\[교시\]\)/.exec(
+      content,
+    );
+  // 일일 자료만 `[요일][0]`(그날 수업 수)으로 읽는다
+  const dayByLessonCount =
+    /자료\.([A-Z]{3}\d{3})\[학년\]\[반\]\[요일\]\[0\]/.exec(content)?.[1];
   const originalCode =
-    /uD6R=KG40\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
-    /t3qm=n4er\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
+    gridPair?.[1] ??
     /원자료=\w+\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
-    /원자료=Q자료\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     "";
   const dayCode =
-    /Y6Di=KG40\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
-    /rQN1=n4er\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
+    dayByLessonCount ??
+    gridPair?.[2] ??
     /일일자료=\w+\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
-    /일일자료=Q자료\(자료\.([A-Z]{3}\d{3})\[/.exec(content)?.[1] ??
     "";
   if (!timetableRoute || !teacherCode || !subjectCode) {
     return null;
@@ -120,7 +126,7 @@ function parseDataCodes8701(
   };
 }
 
-function parseDataCodes(
+export function parseDataCodes(
   content: string,
 ): Omit<ComciganRoutes, "mainRoute" | "searchRoute"> {
   const modern = parseDataCodes8701(content);
@@ -153,7 +159,7 @@ export function patchComciganRoutesFromPayload(
   session: ComciganSession,
   data: Record<string, unknown>,
 ): ComciganSession {
-  const inferred = inferTimetableDataCodes(data);
+  const inferred = resolveTimetableDataCodes(data, session.routes);
   if (!inferred) {
     return session;
   }

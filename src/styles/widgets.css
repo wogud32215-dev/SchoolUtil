@@ -788,35 +788,60 @@
   margin-top: 2px;
 }
 
-.tt-comcigan-col--today:not(.tt-comcigan-cell--substitute):not(.tt-comcigan-cell--vacated) {
+.tt-comcigan-col--today:not(.tt-comcigan-cell--change) {
   background: color-mix(in srgb, #3b82f6 10%, #fff);
 }
 
-.tt-comcigan-cell--substitute {
-  background: #e11d48 !important;
-  color: #fff;
+/* 교체·빠짐: 칩 단위로 구분 (칸 전체 단색 채우기 안 함) */
+.tt-comcigan-cell--change {
+  background: color-mix(in srgb, #f8fafc 88%, #e2e8f0) !important;
+  vertical-align: top;
 }
 
-.tt-comcigan-cell--vacated {
-  background: color-mix(in srgb, #fbbf24 38%, #fff7ed) !important;
-  color: #78350f;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, #d97706 72%, #fbbf24);
+.tt-comcigan-cell--change-mixed .tt-comcigan-chips {
+  gap: 5px;
 }
 
-.tt-comcigan-chip--vacated .tt-comcigan-chip-main {
-  color: #92400e;
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, #b45309 80%, #78350f);
-  text-decoration-thickness: 2px;
-  font-weight: var(--type-heading);
+.tt-comcigan-cell--vacated-only {
+  background: transparent !important;
 }
 
-.tt-comcigan-chip-badge--vacated {
-  background: #b45309 !important;
-  color: #fff !important;
-  padding: 2px 7px;
-  font-size: 0.62rem;
-  box-shadow: 0 1px 0 color-mix(in srgb, #78350f 35%, transparent);
+.tt-comcigan-vacated-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 1.1em;
+  padding: 2px 4px;
+}
+
+.tt-comcigan-cell--vacated-only .tt-comcigan-vacated-mark {
+  min-height: 1.5em;
+}
+
+.tt-comcigan-vacated-line {
+  display: block;
+  width: min(100%, 52px);
+  height: 0;
+  margin: 0;
+  border: none;
+  border-top: 2px dashed color-mix(in srgb, #94a3b8 70%, #cbd5e1);
+}
+
+.tt-comcigan-chip--sub {
+  padding: 3px 4px;
+  border-radius: 5px;
+  background: color-mix(in srgb, #fff1f2 94%, #fb7185);
+  border: 1px solid color-mix(in srgb, #f43f5e 30%, #fecdd3);
+}
+
+.tt-comcigan-chip-badge--sub {
+  background: color-mix(in srgb, #fecdd3 70%, #fff) !important;
+  color: #9f1239 !important;
+  border: 1px solid color-mix(in srgb, #f43f5e 35%, #fecdd3);
+  padding: 0 4px;
+  font-size: 0.56rem;
+  flex-shrink: 0;
 }
 
 .tt-comcigan-cell--editable {
@@ -833,7 +858,7 @@
   font-weight: var(--type-heading);
 }
 
-.tt-comcigan-cell--vacated.tt-comcigan-cell--editable .tt-comcigan-empty {
+.tt-comcigan-cell--change.tt-comcigan-cell--editable .tt-comcigan-empty {
   color: #b45309;
   font-weight: var(--type-heading);
 }
@@ -920,51 +945,60 @@
 .tt-comcigan-chips {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  align-items: center;
+  gap: 4px;
+  align-items: stretch;
 }
 
 .tt-comcigan-chip {
   width: 100%;
-  text-align: center;
+  text-align: left;
+}
+
+.tt-comcigan-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 3px 4px;
 }
 
 .tt-comcigan-chip-main {
-  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   font-weight: var(--type-heading);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   word-break: keep-all;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  white-space: normal;
+  text-align: center;
 }
 
 .tt-comcigan-chip--sub .tt-comcigan-chip-main {
-  color: #fff;
+  color: #881337;
 }
 
 .tt-comcigan-chip-badge {
   display: inline-block;
-  margin-bottom: 2px;
-  padding: 1px 5px;
+  padding: 0 4px;
   border-radius: 3px;
-  font-size: 0.58rem;
+  font-size: 0.56rem;
   font-weight: 700;
   letter-spacing: 0.02em;
-  background: #fff;
-  color: #be123c;
+  line-height: 1.35;
 }
 
 .tt-comcigan-chip-orig {
   display: block;
   margin-top: 2px;
-  font-size: 0.62rem;
-  opacity: 0.92;
-  text-decoration: line-through;
+  font-size: 0.6rem;
+  line-height: 1.25;
+  text-align: center;
+  color: color-mix(in srgb, #9f1239 75%, #64748b);
+  opacity: 0.95;
 }
 
-.tt-comcigan-cell--substitute .tt-comcigan-chip-orig {
-  color: #ffe4e6;
+.tt-comcigan-chip--sub .tt-comcigan-chip-orig {
+  text-decoration: none;
 }
 
 .comcigan-substitute-backdrop {

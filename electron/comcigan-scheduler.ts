@@ -142,7 +142,9 @@ export async function runTimetableAutoSync(
       settings: {
         ...getState().settings,
         timetableLastSyncAt: localIsoNow(),
-        timetableLastSyncError: classError,
+        timetableLastSyncError: [result.warning, classError]
+          .filter(Boolean)
+          .join(" / "),
         timetableLastSyncVia: result.via,
         timetableLastSyncReason: reason,
       },

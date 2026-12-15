@@ -165,6 +165,31 @@ function collectXorDecodes(
 }
 
 
+/**
+ * 공식 페이지와 같은 방식: `/st`에서 뽑은 세션 키로 XOR 후 EUC-KR 엄격 디코딩.
+ * 세션 키가 없거나 결과가 깨지면 null (후보 키 추정으로 넘어감).
+ */
+function decodeWithSessionKey(
+  raw: Buffer,
+  ctx: ComciganFieldDecodeContext,
+): string | null {
+  const key = ctx.fieldXorKey;
+  if (!key || key.length === 0) return null;
+  const out = Buffer.alloc(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    out[i] = raw[i]! ^ key[i % key.length]!;
+  }
+  let text: string;
+  try {
+    text = iconv.decode(out, "euc-kr").replace(/\0/g, "");
+  } catch {
+    return null;
+  }
+  if (!text.trim() || text.includes("\uFFFD")) return null;
+  if (/[\u0000-\u001F\u007F]/.test(text)) return null;
+  return text;
+}
+
 function decodeContextFromArgs(
   versionOrCtx?: string | null | ComciganFieldDecodeContext,
   fieldXorKey?: Buffer | null,
@@ -221,6 +246,9 @@ export function qnmsbChangeTeacherField(
   }
   if (raw.length === 0) return "";
 
+  const primary = decodeWithSessionKey(raw, ctx)?.trim();
+  if (primary && looksLikeComciganTeacherName(primary)) return primary;
+
   const candidates = collectXorDecodes(raw, ctx);
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
@@ -256,6 +284,9 @@ export function qnmsbChange(
     return encoded;
   }
   if (raw.length === 0) return "";
+
+  const primary = decodeWithSessionKey(raw, ctx);
+  if (primary) return primary;
 
   const candidates = collectXorDecodes(raw, ctx);
   for (const candidate of candidates) {

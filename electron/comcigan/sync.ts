@@ -19,6 +19,8 @@ export type SyncTeacherResult =
       timetable: TimetableData;
       via: TimetableFetchMode;
       s2h9Bytes?: number;
+      /** 동기화는 됐지만 교차 검증에서 차이가 발견됨 */
+      warning?: string;
     }
   | { ok: false; error: string };
 
@@ -86,7 +88,7 @@ export async function syncTeacherTimetable(
   }
 
   try {
-    const timetable = await fetchTeacherTimetableDirect(
+    const { timetable, warning } = await fetchTeacherTimetableDirect(
       schoolCode,
       teacher,
       teacherIndex,
@@ -97,6 +99,7 @@ export async function syncTeacherTimetable(
       timetable,
       via: mode,
       s2h9Bytes,
+      warning,
     };
   } catch (e) {
     const msg = e instanceof Error ? e.message : "시간표를 받지 못했습니다.";

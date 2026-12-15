@@ -40,7 +40,11 @@ if (!teachers[0]) {
 }
 
 const pick = teachers[0];
-const tt = await fetchTeacherTimetableDirect(code, pick.name, pick.index);
+const { timetable: tt } = await fetchTeacherTimetableDirect(
+  code,
+  pick.name,
+  pick.index,
+);
 console.log(
   "timetable",
   tt.title,
